@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>역학적 에너지 시뮬레이션</title>
+    <!-- Tailwind CSS 연동 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            /* 텍스트 선택 방지 (드래그 시 불편함 해소) */
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        /* SVG 영역이 터치 액션을 가로채지 않도록 방지 */
+        #svg-graph {
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800">
+    <div class="p-4 md:p-8">
+        <div class="max-w-5xl mx-auto">
+            <!-- 헤더 -->
+            <header class="mb-8 text-center md:text-left">
+                <h1 class="text-3xl font-bold text-slate-900 mb-2">🎈 역학적 에너지 낙하 시뮬레이터</h1>
+                <p class="text-slate-600 text-lg">
+                    물체가 자유 낙하할 때 <span class="font-semibold text-blue-600">위치 에너지</span>와 <span class="font-semibold text-red-500">운동 에너지</span>의 변화를 관찰해 보세요. 공기 저항은 무시합니다.
+                </p>
+            </header>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                
+                <!-- 왼쪽: 시각화 영역 -->
+                <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
+                    <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 font-semibold text-slate-700 flex justify-between items-center">
+                        <span>낙하 실험장</span>
+                        <span class="text-sm font-normal bg-white px-2 py-1 rounded shadow-sm">
+                            현재 높이: <span id="current-height-display">15.0</span> m
+                        </span>
+                    </div>
+                    
+                    <!-- 시뮬레이터 캔버스 -->
+                    <div id="simulator-container" class="relative flex-grow h-[400px] bg-gradient-to-b from-sky-100 to-sky-50 overflow-hidden cursor-crosshair">
+                        <!-- 눈금자 -->
+                        <div class="absolute left-0 top-0 bottom-0 w-12 border-r-2 border-slate-300 bg-white/50 flex flex-col justify-between py-2 text-xs text-slate-500 items-center z-10 pointer-events-none">
+                            <span>20m</span>
+                            <span>15m</span>
+                            <span>10m</span>
+                            <span>5m</span>
+                            <span>0m</span>
+                        </div>
+
+                        <!-- 공 (물체) -->
+                        <div id="ball" class="absolute left-1/2 -translate-x-1/2 rounded-full bg-gradient-to-br from-indigo-500 to-indigo-700 shadow-lg flex items-center justify-center text-white text-xs font-bold transition-transform z-20 cursor-grab hover:scale-105" style="bottom: 75%; width: 36px; height: 36px;">
+                            <span id="ball-label">2kg</span>
+                        </div>
+                        
+                        <!-- 실시간 정보 인디케이터 (공 옆에 표시) -->
+                        <div id="ball-indicator" class="absolute left-[calc(50%+3rem)] translate-x-2 bg-white/90 backdrop-blur-sm p-2 rounded-lg shadow-md text-xs transition-all z-30 pointer-events-none whitespace-nowrap border border-slate-200 hidden" style="bottom: 75%; transform: translate(0, 50%);">
+                            <div class="font-semibold text-slate-700 mb-1">
+                                속력: <span class="text-red-500" id="ind-vel">0.0 m/s</span>
+                            </div>
+                            <div class="font-semibold text-slate-700">
+                                높이: <span class="text-blue-600" id="ind-height">15.0 m</span>
+                            </div>
+                        </div>
+
+                        <!-- 잔상 (Trail) - 시작 위치 표시 -->
+                        <div id="trail-marker" class="absolute left-1/2 -translate-x-1/2 w-8 h-1 bg-slate-300/80 rounded pointer-events-none hidden" style="bottom: 75%;"></div>
+
+                        <!-- 바닥 -->
+                        <div class="absolute bottom-0 w-full h-4 bg-emerald-500 pointer-events-none">
+                            <div class="w-full h-full opacity-30" style="background-image: repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(0,0,0,0.1) 10px, rgba(0,0,0,0.1) 20px);"></div>
+                        </div>
+                    </div>
+
+                    <!-- 컨트롤 바 -->
+                    <div class="p-4 bg-white border-t border-slate-200 flex justify-center gap-4">
+                        <button id="play-btn" class="flex-1 max-w-[150px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md transition-colors flex items-center justify-center gap-2">
+                            ▶️ 낙하 시작
+                        </button>
+                        <button id="reset-btn" class="px-6 py-3 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 bg-slate-100 text-slate-400 cursor-not-allowed" disabled>
+                            초기화
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 오른쪽: 데이터 및 그래프 영역 -->
+                <div class="lg:col-span-7 flex flex-col gap-6">
+                    
+                    <!-- 설정 패널 -->
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                        <h2 class="text-lg font-bold text-slate-800 mb-4">⚙️ 실험 설정</h2>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-2 flex justify-between">
+                                    <span>질량 (m)</span>
+                                    <span class="text-indigo-600 font-bold" id="mass-label">2 kg</span>
+                                </label>
+                                <input id="mass-slider" type="range" min="1" max="10" step="1" value="2" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600 disabled:opacity-50" />
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-2 flex justify-between">
+                                    <span>초기 높이 (h)</span>
+                                    <span class="text-indigo-600 font-bold" id="height-label">15 m</span>
+                                </label>
+                                <input id="height-slider" type="range" min="5" max="20" step="1" value="15" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600 disabled:opacity-50" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 실시간 데이터 패널 -->
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
+                            <div class="text-sm text-slate-500 mb-1">경과 시간 (t)</div>
+                            <div class="text-xl font-bold text-slate-800"><span id="val-time">0.0</span> <span class="text-sm font-normal">s</span></div>
+                        </div>
+                        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
+                            <div class="text-sm text-slate-500 mb-1">현재 속력 (v)</div>
+                            <div class="text-xl font-bold text-slate-800"><span id="val-vel">0.0</span> <span class="text-sm font-normal">m/s</span></div>
+                        </div>
+                        <div class="bg-blue-50 p-4 rounded-xl shadow-sm border border-blue-100 text-center">
+                            <div class="text-sm text-blue-600 mb-1">위치 에너지</div>
+                            <div class="text-xl font-bold text-blue-700"><span id="val-pe">294.0</span> <span class="text-sm font-normal">J</span></div>
+                        </div>
+                        <div class="bg-red-50 p-4 rounded-xl shadow-sm border border-red-100 text-center">
+                            <div class="text-sm text-red-600 mb-1">운동 에너지</div>
+                            <div class="text-xl font-bold text-red-700"><span id="val-ke">0.0</span> <span class="text-sm font-normal">J</span></div>
+                        </div>
+                    </div>
+
+                    <!-- 에너지 변화 2차원 그래프 -->
+                    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex-grow relative">
+                        <h2 class="text-lg font-bold text-slate-800 mb-2 flex justify-between items-start md:items-center flex-col md:flex-row gap-2">
+                            <div class="flex flex-col">
+                                <span>📈 시간에 따른 에너지 변화</span>
+                                <span class="text-xs text-indigo-500 font-normal mt-1">※ 그래프 내부를 클릭하면 해당 시점의 수치를 볼 수 있습니다.</span>
+                            </div>
+                            <span class="text-sm font-normal bg-purple-100 text-purple-800 px-3 py-1 rounded-full border border-purple-200">
+                                총 역학적 에너지: <span class="font-bold" id="val-total">294.0 J</span>
+                            </span>
+                        </h2>
+                        
+                        <div class="flex justify-center gap-6 mb-4 text-sm mt-4 md:mt-0">
+                            <div class="flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-blue-500"></div>위치 에너지</div>
+                            <div class="flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-red-500"></div>운동 에너지</div>
+                            <div class="flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-purple-500"></div>역학적 에너지</div>
+                        </div>
+                        
+                        <div class="relative w-full h-56 mt-4 mb-6 pr-4">
+                            <!-- Y축 레이블 (에너지) -->
+                            <div class="absolute -left-2 top-0 bottom-6 w-12 flex flex-col justify-between text-xs text-slate-400 text-right pr-2 font-mono">
+                                <span id="y-max">294.0</span>
+                                <span id="y-mid">147.0</span>
+                                <span>0</span>
+                            </div>
+                            
+                            <!-- X축 레이블 (시간) -->
+                            <div class="absolute left-10 right-4 bottom-0 h-6 flex justify-between text-xs text-slate-400 font-mono">
+                                <span>0.0s</span>
+                                <span id="x-mid">0.9s</span>
+                                <span id="x-max">1.7s</span>
+                            </div>
+
+                            <!-- 그래프 영역 -->
+                            <div class="absolute left-10 right-4 top-2 bottom-6 border-l-2 border-b-2 border-slate-300">
+                                <svg id="svg-graph" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" class="overflow-visible cursor-pointer">
+                                    <!-- 전체 경로 가이드라인 (점선) -->
+                                    <path id="guide-pe" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="2,2" />
+                                    <path id="guide-ke" fill="none" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="2,2" />
+                                    
+                                    <!-- 실제 경과 시간에 따른 경로 -->
+                                    <path id="path-pe" fill="none" stroke="#3b82f6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                                    <path id="path-ke" fill="none" stroke="#ef4444" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                                    <path id="path-me" fill="none" stroke="#a855f7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                                    
+                                    <!-- 현재 위치를 나타내는 점 -->
+                                    <g id="current-markers" class="hidden">
+                                        <circle id="marker-pe" r="2.5" fill="#1d4ed8" />
+                                        <circle id="marker-ke" r="2.5" fill="#b91c1c" />
+                                        <circle id="marker-me" r="2.5" fill="#7e22ce" />
+                                    </g>
+
+                                    <!-- 사용자가 클릭한 지점 표시 (점선 및 점) -->
+                                    <g id="selected-markers" class="hidden">
+                                        <line id="sel-line" y1="0" y2="100" stroke="#475569" stroke-width="1" stroke-dasharray="4,4" />
+                                        <circle id="sel-pe" r="3.5" fill="#3b82f6" stroke="#fff" stroke-width="1.5" />
+                                        <circle id="sel-ke" r="3.5" fill="#ef4444" stroke="#fff" stroke-width="1.5" />
+                                        <circle id="sel-me" r="3.5" fill="#a855f7" stroke="#fff" stroke-width="1.5" />
+                                    </g>
+                                </svg>
+
+                                <!-- 클릭한 지점의 수치 툴팁 -->
+                                <div id="graph-tooltip" class="absolute top-0 z-10 bg-slate-800/95 text-white text-xs p-3 rounded-xl shadow-xl pointer-events-none transform -translate-y-2 backdrop-blur-sm transition-all border border-slate-600 hidden">
+                                    <div class="font-bold mb-2 border-b border-slate-600 pb-1 text-center"><span id="tt-time">0.0</span>s 시점 수치</div>
+                                    <div class="flex justify-between text-blue-300 mb-1"><span>위치 에너지:</span> <span class="font-mono" id="tt-pe">0.0 J</span></div>
+                                    <div class="flex justify-between text-red-300 mb-1"><span>운동 에너지:</span> <span class="font-mono" id="tt-ke">0.0 J</span></div>
+                                    <div class="flex justify-between text-purple-300 border-t border-slate-600 pt-1 mt-1"><span>총 역학적:</span> <span class="font-mono" id="tt-total">0.0 J</span></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 공식 설명 (교과서 연계) -->
+                        <div class="bg-slate-50 rounded-xl p-4 text-sm text-slate-700 mt-6 border border-slate-200">
+                            <p class="mb-2 font-semibold">💡 중학교 3학년 핵심 개념</p>
+                            <ul class="space-y-1 list-disc list-inside">
+                                <li><strong>위치 에너지 (9.8 × 질량 × 높이):</strong> 물체가 내려오면서 높이가 낮아져 감소합니다.</li>
+                                <li><strong>운동 에너지 (½ × 질량 × 속력²):</strong> 물체가 떨어지면서 속력이 빨라져 증가합니다.</li>
+                                <li><strong>역학적 에너지 보존:</strong> 감소한 위치 에너지는 모두 운동 에너지로 전환되므로 전체 합은 항상 일정합니다!</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 로직 스크립트 -->
+    <script>
+        // --- 상태 변수 ---
+        let state = {
+            mass: 2,
+            initialHeight: 15,
+            time: 0,
+            isPlaying: false,
+            hasFinished: false,
+            selectedTime: null,
+            isDragging: false
+        };
+
+        // --- 물리 상수 ---
+        const g = 9.8;
+        const maxHeight = 20;
+
+        // --- DOM 요소 참조 ---
+        const els = {
+            ball: document.getElementById('ball'),
+            ballLabel: document.getElementById('ball-label'),
+            indicator: document.getElementById('ball-indicator'),
+            indVel: document.getElementById('ind-vel'),
+            indHeight: document.getElementById('ind-height'),
+            trailMarker: document.getElementById('trail-marker'),
+            container: document.getElementById('simulator-container'),
+            currentHeightDisp: document.getElementById('current-height-display'),
+            
+            playBtn: document.getElementById('play-btn'),
+            resetBtn: document.getElementById('reset-btn'),
+            massSlider: document.getElementById('mass-slider'),
+            heightSlider: document.getElementById('height-slider'),
+            massLabel: document.getElementById('mass-label'),
+            heightLabel: document.getElementById('height-label'),
+            
+            valTime: document.getElementById('val-time'),
+            valVel: document.getElementById('val-vel'),
+            valPE: document.getElementById('val-pe'),
+            valKE: document.getElementById('val-ke'),
+            valTotal: document.getElementById('val-total'),
+            
+            yMax: document.getElementById('y-max'),
+            yMid: document.getElementById('y-mid'),
+            xMax: document.getElementById('x-max'),
+            xMid: document.getElementById('x-mid'),
+            
+            svg: document.getElementById('svg-graph'),
+            guidePe: document.getElementById('guide-pe'),
+            guideKe: document.getElementById('guide-ke'),
+            pathPe: document.getElementById('path-pe'),
+            pathKe: document.getElementById('path-ke'),
+            pathMe: document.getElementById('path-me'),
+            
+            currMarkers: document.getElementById('current-markers'),
+            markerPe: document.getElementById('marker-pe'),
+            markerKe: document.getElementById('marker-ke'),
+            markerMe: document.getElementById('marker-me'),
+            
+            selMarkers: document.getElementById('selected-markers'),
+            selLine: document.getElementById('sel-line'),
+            selPe: document.getElementById('sel-pe'),
+            selKe: document.getElementById('sel-ke'),
+            selMe: document.getElementById('sel-me'),
+            
+            tooltip: document.getElementById('graph-tooltip'),
+            ttTime: document.getElementById('tt-time'),
+            ttPe: document.getElementById('tt-pe'),
+            ttKe: document.getElementById('tt-ke'),
+            ttTotal: document.getElementById('tt-total')
+        };
+
+        // --- 헬퍼 함수 ---
+        const formatNum = (num) => num.toFixed(1);
+
+        // SVG 경로 생성 함수 (React 버전과 동일한 로직)
+        function getGraphPath(type, currentT, maxT, maxE, m, initH) {
+            const numPoints = 50;
+            let d = "";
+            for (let i = 0; i <= numPoints; i++) {
+                const t = (i / numPoints) * maxT;
+                if (t > currentT && currentT !== maxT) break;
+                
+                let e = 0;
+                if (type === 'potential') {
+                    const h = Math.max(0, initH - 0.5 * 9.8 * t * t);
+                    e = 9.8 * m * h;
+                } else if (type === 'kinetic') {
+                    const v = 9.8 * t;
+                    e = 0.5 * m * v * v;
+                } else if (type === 'mechanical') {
+                    e = 9.8 * m * initH;
+                }
+                
+                const x = (t / maxT) * 100;
+                const y = 100 - (e / maxE) * 100;
+                
+                if (i === 0) d += `M ${x} ${y} `;
+                else d += `L ${x} ${y} `;
+            }
+            
+            // 마지막 현재 위치 정확히 추가
+            if (currentT < maxT && currentT > 0) {
+                let e = 0;
+                if (type === 'potential') {
+                    const h = Math.max(0, initH - 0.5 * 9.8 * currentT * currentT);
+                    e = 9.8 * m * h;
+                } else if (type === 'kinetic') {
+                    const v = 9.8 * currentT;
+                    e = 0.5 * m * v * v;
+                } else if (type === 'mechanical') {
+                    e = 9.8 * m * initH;
+                }
+                const x = (currentT / maxT) * 100;
+                const y = 100 - (e / maxE) * 100;
+                d += `L ${x} ${y}`;
+            }
+            return d;
+        }
+
+        // --- 메인 업데이트 함수 ---
+        function updateUI() {
+            const { mass, initialHeight, time, isPlaying, hasFinished, selectedTime, isDragging } = state;
+            
+            // 계산 기준 시간 (선택된 시간이 있으면 우선 적용)
+            const displayTime = selectedTime !== null ? selectedTime : time;
+            const maxTime = Math.sqrt((2 * initialHeight) / g);
+            
+            // 물리량 계산
+            const dropDistance = 0.5 * g * displayTime * displayTime;
+            let currentHeight = initialHeight - dropDistance;
+            if (currentHeight < 0) currentHeight = 0;
+            
+            let currentVelocity = g * displayTime;
+            if (displayTime >= maxTime) currentVelocity = Math.sqrt(2 * g * initialHeight);
+            
+            const potentialEnergy = 9.8 * mass * currentHeight;
+            const kineticEnergy = 0.5 * mass * currentVelocity * currentVelocity;
+            const totalMechanicalEnergy = 9.8 * mass * initialHeight;
+
+            // 1. 공 (Ball) 시각화 업데이트
+            const size = 30 + mass * 3;
+            els.ball.style.width = `${size}px`;
+            els.ball.style.height = `${size}px`;
+            els.ball.style.bottom = `${(currentHeight / maxHeight) * 100}%`;
+            els.ball.style.marginBottom = currentHeight === 0 ? '-4px' : '0';
+            els.ballLabel.textContent = `${mass}kg`;
+
+            if (isDragging) {
+                els.ball.classList.add('cursor-grabbing', 'scale-110');
+                els.ball.classList.remove('cursor-grab', 'hover:scale-105');
+            } else {
+                els.ball.classList.remove('cursor-grabbing', 'scale-110');
+                els.ball.classList.add('cursor-grab', 'hover:scale-105');
+            }
+
+            // 2. 인디케이터 업데이트
+            if (displayTime > 0 || selectedTime !== null || isDragging) {
+                els.indicator.classList.remove('hidden');
+                els.indicator.style.bottom = `${(currentHeight / maxHeight) * 100}%`;
+                els.indVel.textContent = `${formatNum(currentVelocity)} m/s`;
+                els.indHeight.textContent = `${formatNum(currentHeight)} m`;
+                
+                els.trailMarker.classList.remove('hidden');
+                els.trailMarker.style.bottom = `${(initialHeight / maxHeight) * 100}%`;
+            } else {
+                els.indicator.classList.add('hidden');
+                els.trailMarker.classList.add('hidden');
+            }
+
+            els.currentHeightDisp.textContent = formatNum(currentHeight);
+
+            // 3. 버튼 및 슬라이더 상태
+            els.playBtn.innerHTML = isPlaying ? '⏸ 일시정지' : hasFinished ? '🔄 다시 재생' : '▶️ 낙하 시작';
+            
+            const canReset = time > 0 || isPlaying;
+            els.resetBtn.disabled = !canReset;
+            if (canReset) {
+                els.resetBtn.className = "px-6 py-3 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50";
+            } else {
+                els.resetBtn.className = "px-6 py-3 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 bg-slate-100 text-slate-400 cursor-not-allowed";
+            }
+
+            els.massSlider.disabled = isPlaying || isDragging;
+            els.heightSlider.disabled = isPlaying || isDragging;
+            els.massLabel.textContent = `${mass} kg`;
+            els.heightLabel.textContent = `${initialHeight} m`;
+
+            // 4. 데이터 패널 텍스트
+            els.valTime.textContent = formatNum(displayTime);
+            els.valVel.textContent = formatNum(currentVelocity);
+            els.valPE.textContent = formatNum(potentialEnergy);
+            els.valKE.textContent = formatNum(kineticEnergy);
+            els.valTotal.textContent = `${formatNum(totalMechanicalEnergy)} J`;
+
+            // 5. 그래프 X/Y 축 라벨
+            els.yMax.textContent = formatNum(totalMechanicalEnergy);
+            els.yMid.textContent = formatNum(totalMechanicalEnergy / 2);
+            els.xMax.textContent = `${formatNum(maxTime)}s`;
+            els.xMid.textContent = `${formatNum(maxTime / 2)}s`;
+
+            // 6. SVG 그래프 패스 그리기
+            els.guidePe.setAttribute('d', getGraphPath('potential', maxTime, maxTime, totalMechanicalEnergy, mass, initialHeight));
+            els.guideKe.setAttribute('d', getGraphPath('kinetic', maxTime, maxTime, totalMechanicalEnergy, mass, initialHeight));
+            
+            els.pathPe.setAttribute('d', getGraphPath('potential', time, maxTime, totalMechanicalEnergy, mass, initialHeight));
+            els.pathKe.setAttribute('d', getGraphPath('kinetic', time, maxTime, totalMechanicalEnergy, mass, initialHeight));
+            els.pathMe.setAttribute('d', getGraphPath('mechanical', time, maxTime, totalMechanicalEnergy, mass, initialHeight));
+
+            // 현재 재생 위치 마커
+            if (time > 0) {
+                els.currMarkers.classList.remove('hidden');
+                let curPE = 9.8 * mass * Math.max(0, initialHeight - 0.5 * 9.8 * time * time);
+                let curKE = 0.5 * mass * (9.8 * time) * (9.8 * time);
+                
+                els.markerPe.setAttribute('cx', (time/maxTime)*100);
+                els.markerPe.setAttribute('cy', 100 - (curPE/totalMechanicalEnergy)*100);
+                
+                els.markerKe.setAttribute('cx', (time/maxTime)*100);
+                els.markerKe.setAttribute('cy', 100 - (curKE/totalMechanicalEnergy)*100);
+                
+                els.markerMe.setAttribute('cx', (time/maxTime)*100);
+                els.markerMe.setAttribute('cy', 0);
+            } else {
+                els.currMarkers.classList.add('hidden');
+            }
+
+            // 선택된 위치(클릭된 곳) 툴팁 및 마커
+            if (selectedTime !== null) {
+                els.selMarkers.classList.remove('hidden');
+                els.tooltip.classList.remove('hidden');
+                
+                let sPE = 9.8 * mass * Math.max(0, initialHeight - 0.5 * 9.8 * selectedTime * selectedTime);
+                let sKE = 0.5 * mass * (9.8 * selectedTime) * (9.8 * selectedTime);
+                let perX = (selectedTime / maxTime) * 100;
+                
+                // 마커선
+                els.selLine.setAttribute('x1', perX);
+                els.selLine.setAttribute('x2', perX);
+                
+                // 마커점
+                els.selPe.setAttribute('cx', perX); els.selPe.setAttribute('cy', 100 - (sPE/totalMechanicalEnergy)*100);
+                els.selKe.setAttribute('cx', perX); els.selKe.setAttribute('cy', 100 - (sKE/totalMechanicalEnergy)*100);
+                els.selMe.setAttribute('cx', perX); els.selMe.setAttribute('cy', 0);
+
+                // 툴팁 위치 및 값
+                els.tooltip.style.left = `${perX}%`;
+                els.tooltip.style.marginLeft = perX > 50 ? '-160px' : '15px';
+                els.tooltip.style.width = '145px';
+                
+                els.ttTime.textContent = formatNum(selectedTime);
+                els.ttPe.textContent = `${formatNum(sPE)} J`;
+                els.ttKe.textContent = `${formatNum(sKE)} J`;
+                els.ttTotal.textContent = `${formatNum(totalMechanicalEnergy)} J`;
+            } else {
+                els.selMarkers.classList.add('hidden');
+                els.tooltip.classList.add('hidden');
+            }
+        }
+
+        // --- 애니메이션 루프 ---
+        let animationId = null;
+        let prevTimestamp = null;
+
+        function animate(timestamp) {
+            if (!state.isPlaying) {
+                prevTimestamp = null;
+                return;
+            }
+            if (prevTimestamp !== null) {
+                const deltaTime = (timestamp - prevTimestamp) / 1000;
+                const maxT = Math.sqrt((2 * state.initialHeight) / g);
+                let newTime = state.time + deltaTime;
+                
+                if (newTime >= maxT) {
+                    state.time = maxT;
+                    state.isPlaying = false;
+                    state.hasFinished = true;
+                } else {
+                    state.time = newTime;
+                }
+                updateUI();
+            }
+            prevTimestamp = timestamp;
+            if (state.isPlaying) {
+                animationId = requestAnimationFrame(animate);
+            }
+        }
+
+        function togglePlay() {
+            state.selectedTime = null; // 재생시 툴팁제거
+            if (state.hasFinished) {
+                state.time = 0;
+                state.hasFinished = false;
+                state.isPlaying = true;
+            } else {
+                state.isPlaying = !state.isPlaying;
+            }
+            if (state.isPlaying) {
+                animationId = requestAnimationFrame(animate);
+            }
+            updateUI();
+        }
+
+        function resetSim() {
+            state.isPlaying = false;
+            state.time = 0;
+            state.hasFinished = false;
+            state.selectedTime = null;
+            updateUI();
+        }
+
+        // --- 이벤트 리스너 ---
+        els.playBtn.addEventListener('click', togglePlay);
+        els.resetBtn.addEventListener('click', resetSim);
+
+        els.massSlider.addEventListener('input', (e) => {
+            state.mass = Number(e.target.value);
+            if (state.hasFinished || state.time > 0) resetSim();
+            else updateUI();
+        });
+
+        els.heightSlider.addEventListener('input', (e) => {
+            state.initialHeight = Number(e.target.value);
+            if (state.hasFinished || state.time > 0) resetSim();
+            else updateUI();
+        });
+
+        // 그래프 클릭 (선택된 시간)
+        els.svg.addEventListener('click', (e) => {
+            const rect = els.svg.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const percentage = clickX / rect.width;
+            const maxT = Math.sqrt((2 * state.initialHeight) / g);
+            
+            let t = percentage * maxT;
+            if (t < 0) t = 0;
+            if (t > maxT) t = maxT;
+            
+            state.selectedTime = t;
+            if (state.isPlaying) state.isPlaying = false; // 정지
+            updateUI();
+        });
+
+        // --- 드래그 앤 드롭 로직 (마우스 & 터치) ---
+        function startDrag(e) {
+            e.preventDefault(); // 스크롤 등 기본동작 방지
+            state.isPlaying = false;
+            state.isDragging = true;
+            state.selectedTime = null;
+            state.hasFinished = false;
+            updateUI();
+        }
+
+        function doDrag(e) {
+            if (!state.isDragging) return;
+            
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            const rect = els.container.getBoundingClientRect();
+            const cHeight = els.container.clientHeight;
+            
+            // 컨테이너 바닥 기준 픽셀 (바닥이 0)
+            let newBottomPx = rect.bottom - clientY;
+            newBottomPx = Math.max(0, Math.min(newBottomPx, cHeight));
+            
+            // 픽셀 -> 미터 단위 (최대 20m)
+            const h = (newBottomPx / cHeight) * maxHeight;
+            
+            // 초기 높이보다 위로 올라가지 못하게 제한
+            const clampedH = Math.min(h, state.initialHeight);
+            
+            // 역산: t = sqrt( 2*(H - h) / g )
+            const newT = Math.sqrt((2 * (state.initialHeight - clampedH)) / g);
+            state.time = newT;
+            updateUI();
+        }
+
+        function endDrag() {
+            if (state.isDragging) {
+                state.isDragging = false;
+                updateUI();
+            }
+        }
+
+        // 공에서 드래그 시작
+        els.ball.addEventListener('mousedown', startDrag);
+        els.ball.addEventListener('touchstart', startDrag, { passive: false });
+
+        // 화면(Document) 전역에서 움직임 감지 (빠르게 드래그해도 놓치지 않음)
+        document.addEventListener('mousemove', doDrag);
+        document.addEventListener('touchmove', doDrag, { passive: false });
+        
+        document.addEventListener('mouseup', endDrag);
+        document.addEventListener('touchend', endDrag);
+
+        // 초기 렌더링
+        updateUI();
+
+    </script>
+</body>
+</html>
